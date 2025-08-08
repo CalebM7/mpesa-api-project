@@ -1,4 +1,5 @@
 const Transaction = require('../models/Transaction');
+const moment = require('moment');
 
 const callbackHandler = async (req, res) => {
     try {
@@ -14,7 +15,15 @@ const callbackHandler = async (req, res) => {
 
         const { MerchantRequestID, CheckoutRequestID, ResultCode, ResultDesc, CallbackMetadata } = callbackData.Body.stkCallback;
 
-        // Check the result code
+        // Find the existing transaction using MerchantRequestID or CheckoutRequestID
+        const existingTransaction = await Transaction.findOne({ MerchantRequestID });
+
+        if (!existingTransaction) {
+            console.error(`Transaction with MerchantRequestID ${MerchantRequestID} not found.`);
+            return res.status(404).json({ message: 'Transaction not found.' });
+        }
+
+        // Update the transaction based on ResultCode
         if (ResultCode === 0) {
             // Transaction was successful
             const { Item } = CallbackMetadata;
@@ -23,26 +32,27 @@ const callbackHandler = async (req, res) => {
             const mpesaReceiptNumber = Item.find(item => item.Name === 'MpesaReceiptNumber').Value;
             const transactionDate = Item.find(item => item.Name === 'TransactionDate').Value;
 
-            // Create a new transaction object
-            const transaction = new Transaction({
-                MerchantRequestID,
-                CheckoutRequestID,
-                ResultCode,
-                ResultDesc,
-                amount,
-                mpesaReceiptNumber,
-                phoneNumber,
-                transactionDate
-            });
+            existingTransaction.status = 'Completed';
+            existingTransaction.Amount = amount;
+            existingTransaction.MpesaReceiptNumber = mpesaReceiptNumber;
+            existingTransaction.PhoneNumber = phoneNumber;
+            existingTransaction.TransactionDate = moment(transactionDate, "YYYYMMDDHHmmss").toDate(); // Convert to Date object
+            existingTransaction.ResultCode = ResultCode;
+            existingTransaction.ResultDesc = ResultDesc;
 
-            // Save the transaction to the database
-            await transaction.save();
+            await existingTransaction.save();
 
-            console.log('Transaction saved successfully');
-            res.status(200).json({ message: 'Transaction saved successfully' });
+            console.log('Transaction updated successfully (Completed)');
+            res.status(200).json({ message: 'Transaction updated successfully (Completed)' });
         } else {
             // Transaction was not successful
-            console.error(ResultDesc);
+            existingTransaction.status = 'Failed';
+            existingTransaction.ResultCode = ResultCode;
+            existingTransaction.ResultDesc = ResultDesc;
+
+            await existingTransaction.save();
+
+            console.error(`Transaction failed: ${ResultDesc}`);
             res.status(400).json({ message: ResultDesc });
         }
     } catch (error) {
